@@ -403,3 +403,96 @@ describe("markdownToAdf links", () => {
     expect(nodes.some((n) => n.marks)).toBe(false)
   })
 })
+
+describe("markdownToAdf line structure", () => {
+  type Node = {
+    type: string
+    attrs?: Record<string, unknown>
+    content?: Node[]
+    text?: string
+  }
+  const content = (md: string) => markdownToAdf(md).content as Node[]
+
+  it("reads a heading with text right under it as heading then paragraph", () => {
+    expect(content("### Goal\nSome text.\n")).toEqual([
+      {
+        type: "heading",
+        attrs: { level: 3 },
+        content: [{ type: "text", text: "Goal" }],
+      },
+      { type: "paragraph", content: [{ type: "text", text: "Some text." }] },
+    ])
+  })
+
+  it("keeps the emoji in a heading", () => {
+    const [heading] = content("## 🎯 Goal\nShip it")
+
+    expect(heading).toEqual({
+      type: "heading",
+      attrs: { level: 2 },
+      content: [{ type: "text", text: "🎯 Goal" }],
+    })
+  })
+
+  it("turns single newlines in a paragraph into hardBreaks", () => {
+    expect(content("line one\nline two")).toEqual([
+      {
+        type: "paragraph",
+        content: [
+          { type: "text", text: "line one" },
+          { type: "hardBreak" },
+          { type: "text", text: "line two" },
+        ],
+      },
+    ])
+  })
+
+  it("never leaves a raw newline inside a text node", () => {
+    const json = JSON.stringify(
+      markdownToAdf("# A\nb **bold\nwrap** c\n- x\n- y\n1. one\n2. two"),
+    )
+
+    expect(json).not.toContain("\\n")
+  })
+
+  it("splits a heading, a paragraph and lists that share a block", () => {
+    const nodes = content(
+      "## Steps\nDo this:\n- one\n- two\n1. first\n2. second",
+    )
+
+    expect(nodes.map((n) => n.type)).toEqual([
+      "heading",
+      "paragraph",
+      "bulletList",
+      "orderedList",
+    ])
+    expect(nodes[2]?.content).toHaveLength(2)
+    expect(nodes[3]?.content).toHaveLength(2)
+  })
+
+  it("keeps bold that wraps a line, split around the hardBreak", () => {
+    const [p] = content("**bold\nwrap**")
+
+    expect(p?.content).toEqual([
+      { type: "text", text: "bold", marks: [{ type: "strong" }] },
+      { type: "hardBreak" },
+      { type: "text", text: "wrap", marks: [{ type: "strong" }] },
+    ])
+  })
+
+  it("links an issue key in a heading given the site", () => {
+    const [heading] = markdownToAdf("### SHOP-1234\ntext", {
+      baseUrl: "https://acme.atlassian.net",
+    }).content as Node[]
+
+    expect(heading?.content?.[0]).toMatchObject({
+      text: "SHOP-1234",
+      marks: [
+        {
+          type: "link",
+          attrs: { href: "https://acme.atlassian.net/browse/SHOP-1234" },
+        },
+      ],
+    })
+  })
+})
