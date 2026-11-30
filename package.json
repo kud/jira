@@ -15,7 +15,7 @@
     "LICENSE"
   ],
   "scripts": {
-    "build": "tsup",
+    "build": "tsup && tsc -p tsconfig.build.json --emitDeclarationOnly",
     "build:watch": "tsup --watch",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
@@ -47,8 +47,8 @@
   "dependencies": {},
   "devDependencies": {
     "@types/node": "26.6.10",
-    "tsup": "8.5.1",
-    "typescript": "5.9.3",
+    "tsup": "^9.0.0",
+    "typescript": "^7.0.2",
     "vitest": "4.1.10"
   }
 }
