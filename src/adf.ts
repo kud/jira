@@ -326,33 +326,74 @@ const bulletRuns = (lines: string[]): unknown[] => {
   )
 }
 
-const blockToAdf = (block: string): unknown | unknown[] => {
-  const heading = block.match(/^(#{1,6})\s+(.*)$/)
-  if (heading)
-    return {
-      type: "heading",
-      attrs: { level: heading[1]?.length ?? 1 },
-      content: inline(heading[2] ?? ""),
+const ORDERED = /^\s*\d+[.)]\s+/
+const HEADING = /^(#{1,6})\s+(.*)$/
+
+/**
+ * A paragraph's single newlines become hardBreaks. Inline marks are read over
+ * the whole paragraph first, so bold that wraps a line still closes.
+ */
+const paragraph = (lines: string[]): unknown => ({
+  type: "paragraph",
+  content: inline(lines.join("\n")).flatMap((node) =>
+    node.text
+      .split("\n")
+      .flatMap((part, i): unknown[] => [
+        ...(i > 0 ? [{ type: "hardBreak" }] : []),
+        ...(part ? [{ ...node, text: part }] : []),
+      ]),
+  ),
+})
+
+const orderedList = (lines: string[]): unknown => ({
+  type: "orderedList",
+  content: lines.map((l) => ({
+    type: "listItem",
+    content: [{ type: "paragraph", content: inline(l.replace(ORDERED, "")) }],
+  })),
+})
+
+type LineKind = "heading" | "bullet" | "ordered" | "text"
+
+const kindOf = (line: string): LineKind =>
+  HEADING.test(line)
+    ? "heading"
+    : BULLET.test(line)
+      ? "bullet"
+      : ORDERED.test(line)
+        ? "ordered"
+        : "text"
+
+/**
+ * One blank-line-separated block, read line by line: a heading is a block on
+ * its own even with text right under it, and a run of list lines is a list
+ * even with no blank line around it. Markdown written for a terminal rarely
+ * puts a blank line after `### Goal`.
+ */
+const blockToAdf = (block: string): unknown[] => {
+  const runs: { kind: LineKind; lines: string[] }[] = []
+  for (const line of block.split("\n")) {
+    const kind = kindOf(line)
+    const last = runs.at(-1)
+    if (last && last.kind === kind && kind !== "heading") last.lines.push(line)
+    else runs.push({ kind, lines: [line] })
+  }
+
+  return runs.flatMap((run): unknown[] => {
+    if (run.kind === "heading") {
+      const [, hashes = "#", text = ""] = run.lines[0]?.match(HEADING) ?? []
+      return [
+        {
+          type: "heading",
+          attrs: { level: hashes.length },
+          content: inline(text.trim()),
+        },
+      ]
     }
-
-  const lines = block.split("\n")
-  if (lines.every((l) => BULLET.test(l))) return bulletRuns(lines)
-
-  if (lines.every((l) => /^\s*\d+[.)]\s+/.test(l)))
-    return {
-      type: "orderedList",
-      content: lines.map((l) => ({
-        type: "listItem",
-        content: [
-          {
-            type: "paragraph",
-            content: inline(l.replace(/^\s*\d+[.)]\s+/, "")),
-          },
-        ],
-      })),
-    }
-
-  return { type: "paragraph", content: inline(block) }
+    if (run.kind === "bullet") return bulletRuns(run.lines)
+    if (run.kind === "ordered") return [orderedList(run.lines)]
+    return [paragraph(run.lines)]
+  })
 }
 
 const codeBlock = (language: string, code: string): unknown => ({
