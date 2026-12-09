@@ -1,33 +1,154 @@
 import { describe, expect, it } from "vitest"
-import { adfToMarkdown, markdownToAdf } from "./adf.js"
+import {
+  adfToMarkdown,
+  isAccountId,
+  markdownToAdf,
+  mentionNames,
+  type MentionTarget,
+} from "./adf.js"
 
-describe("mentions", () => {
-  it("does not double the @ Jira already stores", () => {
-    const doc = {
-      type: "doc",
-      content: [
-        {
-          type: "paragraph",
-          content: [{ type: "mention", attrs: { text: "@Ada", id: "1" } }],
-        },
-      ],
-    }
+const mentionDoc = (attrs: Record<string, unknown>) => ({
+  type: "doc",
+  content: [{ type: "paragraph", content: [{ type: "mention", attrs }] }],
+})
 
-    expect(adfToMarkdown(doc)).toBe("@Ada")
+describe("adfToMarkdown mentions", () => {
+  it("renders a mention as @[accountId], the form markdownToAdf reads back", () => {
+    expect(
+      adfToMarkdown(
+        mentionDoc({ id: "5b10ac8d82e05b22cc7d4ef5", text: "@Ada" }),
+      ),
+    ).toBe("@[5b10ac8d82e05b22cc7d4ef5]")
   })
 
-  it("adds one when the stored text lacks it", () => {
-    const doc = {
-      type: "doc",
-      content: [
-        {
-          type: "paragraph",
-          content: [{ type: "mention", attrs: { text: "Ada", id: "1" } }],
-        },
-      ],
-    }
+  it("falls back to the display text without an id, not doubling the @", () => {
+    expect(adfToMarkdown(mentionDoc({ text: "@Ada" }))).toBe("@Ada")
+    expect(adfToMarkdown(mentionDoc({ text: "Ada" }))).toBe("@Ada")
+  })
+})
 
-    expect(adfToMarkdown(doc)).toBe("@Ada")
+describe("markdownToAdf mentions", () => {
+  type Node = {
+    type: string
+    attrs?: Record<string, unknown>
+    content?: Node[]
+    text?: string
+    marks?: { type: string }[]
+  }
+  const ADA = "557058:f58131cb-b67d-43c7-b30d-6b58d40bd077"
+  const people: Record<string, MentionTarget> = {
+    "Ada Lovelace": { id: ADA, text: "@Ada Lovelace" },
+  }
+  const mention = (name: string) => people[name]
+  const inlineOf = (md: string) =>
+    (markdownToAdf(md, { mention }).content as Node[])[0]?.content
+
+  it("takes @[accountId] literally, with no lookup", () => {
+    const looked: string[] = []
+    const nodes = (
+      markdownToAdf("ping @[5b10ac8d82e05b22cc7d4ef5]", {
+        mention: (n) => (looked.push(n), undefined),
+      }).content as Node[]
+    )[0]?.content
+
+    expect(nodes).toEqual([
+      { type: "text", text: "ping " },
+      { type: "mention", attrs: { id: "5b10ac8d82e05b22cc7d4ef5" } },
+    ])
+    expect(looked).toEqual([])
+  })
+
+  it("resolves @[Display Name] through the lookup", () => {
+    expect(inlineOf("cc @[Ada Lovelace], thanks")).toEqual([
+      { type: "text", text: "cc " },
+      { type: "mention", attrs: { id: ADA, text: "@Ada Lovelace" } },
+      { type: "text", text: ", thanks" },
+    ])
+  })
+
+  it("leaves an unresolved name as text", () => {
+    expect(markdownToAdf("cc @[Ada Lovelace]").content).toEqual([
+      {
+        type: "paragraph",
+        content: [{ type: "text", text: "cc @[Ada Lovelace]" }],
+      },
+    ])
+  })
+
+  it("keeps an email, a package name and a bare @word as text", () => {
+    const md = "mail ada@acme.example, install @kud/jira, thanks @ada"
+
+    expect(inlineOf(md)).toEqual([{ type: "text", text: md }])
+  })
+
+  it("keeps a mention inside a code span or a fence as text", () => {
+    expect(inlineOf("run `@[Ada Lovelace]`")).toEqual([
+      { type: "text", text: "run " },
+      { type: "text", text: "@[Ada Lovelace]", marks: [{ type: "code" }] },
+    ])
+    expect(
+      JSON.stringify(markdownToAdf("```\n@[Ada Lovelace]\n```", { mention })),
+    ).not.toContain('"mention"')
+  })
+
+  it("keeps an @ inside a link as part of the link", () => {
+    expect(inlineOf("see https://acme.example/@ada")).toEqual([
+      { type: "text", text: "see " },
+      {
+        type: "text",
+        text: "https://acme.example/@ada",
+        marks: [{ type: "link", attrs: { href: "https://acme.example/@ada" } }],
+      },
+    ])
+    expect(
+      JSON.stringify(
+        markdownToAdf("[@[Ada Lovelace]](https://acme.example)", { mention }),
+      ),
+    ).not.toContain('"mention"')
+  })
+
+  it("does not read @[x] after a word character as a mention", () => {
+    expect(inlineOf("x@[Ada Lovelace]")).toEqual([
+      { type: "text", text: "x@[Ada Lovelace]" },
+    ])
+  })
+
+  it("mentions inside bold, lists and table cells, without marks", () => {
+    const json = markdownToAdf(
+      "**hi @[Ada Lovelace]**\n\n- @[Ada Lovelace]\n\n| who |\n|---|\n| @[Ada Lovelace] |",
+      { mention },
+    )
+    const mentions = JSON.stringify(json).match(/"type":"mention"/g)
+
+    expect(mentions).toHaveLength(3)
+    expect(inlineOf("**hi @[Ada Lovelace]**")?.[1]).toEqual({
+      type: "mention",
+      attrs: { id: ADA, text: "@Ada Lovelace" },
+    })
+  })
+
+  it("round-trips through adfToMarkdown as @[accountId]", () => {
+    const md = `cc @[${ADA}] please`
+
+    expect(adfToMarkdown(markdownToAdf(md))).toBe(md)
+    expect(
+      adfToMarkdown(markdownToAdf("cc @[Ada Lovelace] please", { mention })),
+    ).toBe(md)
+  })
+
+  it("lists the display names to resolve, once each, skipping ids and code", () => {
+    expect(
+      mentionNames(
+        "@[Ada Lovelace] and @[Grace Hopper]\n`@[Linus]`\n@[Ada Lovelace] @[5b10ac8d82e05b22cc7d4ef5] ada@acme.example",
+      ),
+    ).toEqual(["Ada Lovelace", "Grace Hopper"])
+  })
+
+  it("recognises both account id shapes and nothing else", () => {
+    expect(isAccountId("5b10ac8d82e05b22cc7d4ef5")).toBe(true)
+    expect(isAccountId(ADA)).toBe(true)
+    expect(isAccountId("Ada Lovelace")).toBe(false)
+    expect(isAccountId("ACME-123")).toBe(false)
   })
 })
 
