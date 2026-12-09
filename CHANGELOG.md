@@ -4,6 +4,21 @@ All notable changes to this project are documented here.
 
 ---
 
+## 0.7.3 — 2026-12-09
+
+### Highlights
+
+- `markdownToAdf` turns `@[accountId]` and `@[Ada Lovelace]` into Jira mentions that notify; display names resolve through the new `mention` option, and only the bracketed form counts. ([45bbd44](https://github.com/kud/jira/commit/45bbd44854ee404772b5ae8801d9ffce5f21bb17))
+- New `mentionNames(text)` lists the display names to resolve, and `isAccountId` tells an id from a name. ([45bbd44](https://github.com/kud/jira/commit/45bbd44854ee404772b5ae8801d9ffce5f21bb17))
+- `adfToMarkdown` now writes mentions as `@[accountId]`, so they round-trip; readers see the id rather than the display name. ([45bbd44](https://github.com/kud/jira/commit/45bbd44854ee404772b5ae8801d9ffce5f21bb17))
+
+### Fixes
+
+- Emails, `@scope/package` names, bare `@word` and mentions inside code spans, fences or link labels stay plain text. ([45bbd44](https://github.com/kud/jira/commit/45bbd44854ee404772b5ae8801d9ffce5f21bb17))
+- Link labels may now contain one level of brackets. ([45bbd44](https://github.com/kud/jira/commit/45bbd44854ee404772b5ae8801d9ffce5f21bb17))
+
+---
+
 ## 0.7.2 — 2026-12-09
 
 ### Highlights
