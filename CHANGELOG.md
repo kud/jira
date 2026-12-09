@@ -4,6 +4,18 @@ All notable changes to this project are documented here.
 
 ---
 
+## 0.7.2 — 2026-12-09
+
+### Highlights
+
+- `markdownToAdf` turns GFM tables into real Jira tables, with the first row as the header and bold, code, links and issue keys such as `ACME-123` kept inside cells. `adfToMarkdown` escapes literal pipes so tables round-trip. ([a33de9f](https://github.com/kud/jira/commit/a33de9fc9d754e8fee9dba4331069cc70e0304cb))
+
+### Fixes
+
+- Pipes inside code spans, or escaped as `\|`, stay literal in cells; ragged rows are padded or cut, and a pipe-laden line with no delimiter row stays a paragraph. ([a33de9f](https://github.com/kud/jira/commit/a33de9fc9d754e8fee9dba4331069cc70e0304cb))
+
+---
+
 ## 0.7.0 — 2026-11-23
 
 ### Highlights
