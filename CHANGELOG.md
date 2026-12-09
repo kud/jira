@@ -4,6 +4,16 @@ All notable changes to this project are documented here.
 
 ---
 
+## 0.8.0 — 2026-12-09
+
+### Highlights
+
+- `addComment(key, body, { parentId })` posts a threaded reply and now resolves to the created comment. `parentId` is undocumented by Atlassian and only observed working on a live site, so don't treat it as a stable contract. ([119a264](https://github.com/kud/jira/commit/119a26487d46a7495d45ac4ea6ec8b5bf594cf83))
+- `JiraComment` gains an optional `parentId`, present only if Jira returns it (unverified). ([119a264](https://github.com/kud/jira/commit/119a26487d46a7495d45ac4ea6ec8b5bf594cf83))
+- `adfToMarkdown(doc, media, { mentions: "text" })` prints the stored `@Display Name` for human-readable output; the default stays `@[accountId]` so round trips still work. ([119a264](https://github.com/kud/jira/commit/119a26487d46a7495d45ac4ea6ec8b5bf594cf83))
+
+---
+
 ## 0.7.3 — 2026-12-09
 
 ### Highlights
