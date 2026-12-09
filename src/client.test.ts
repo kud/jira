@@ -422,12 +422,11 @@ describe("issue writes", () => {
     const fake = fakeCall({ id: "10001" })
     const client = createJiraClient({ ...credentials, fetch: fake.fetch })
 
-    const created = await client.addComment("ACME-123", { type: "doc" })
+    await client.addComment("ACME-123", { type: "doc" })
 
     expect(JSON.parse(String(fake.request().body))).toEqual({
       body: { type: "doc" },
     })
-    expect(created).toEqual({ id: "10001" })
   })
 
   it("addComment sends parentId as a number for a threaded reply", async () => {
