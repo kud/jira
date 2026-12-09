@@ -4,6 +4,14 @@ All notable changes to this project are documented here.
 
 ---
 
+## 0.8.1 — 2026-12-09
+
+### Fixes
+
+- `addComment` resolves with `void` again, as before 0.8.0. Returning the created comment had broken type compatibility, so a newer client could not be passed where an older one was expected; the `parentId` option is unchanged. ([e2ca493](https://github.com/kud/jira/commit/e2ca4936c62feb4328df9676a870bc9fa6ab5b53))
+
+---
+
 ## 0.8.0 — 2026-12-09
 
 ### Highlights
