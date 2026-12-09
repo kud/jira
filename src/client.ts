@@ -262,10 +262,24 @@ export const createJiraClient = (options: JiraClientOptions) => {
         }),
       }),
 
-    addComment: (key: string, body: unknown): Promise<void> =>
+    /**
+     * `parentId` posts the comment as a threaded reply. Atlassian does not
+     * document the field (the v3 `Comment` schema has none), so treat it as
+     * observed behaviour, not a stable contract.
+     */
+    addComment: (
+      key: string,
+      body: unknown,
+      options: { parentId?: number } = {},
+    ): Promise<JiraComment> =>
       request(`/rest/api/3/issue/${encodeURIComponent(key)}/comment`, {
         method: "POST",
-        body: JSON.stringify({ body }),
+        body: JSON.stringify({
+          body,
+          ...(options.parentId !== undefined
+            ? { parentId: options.parentId }
+            : {}),
+        }),
       }),
 
     getMe: (): Promise<JiraUser> => request("/rest/api/3/myself"),

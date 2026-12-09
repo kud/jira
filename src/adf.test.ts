@@ -21,6 +21,35 @@ describe("adfToMarkdown mentions", () => {
     ).toBe("@[5b10ac8d82e05b22cc7d4ef5]")
   })
 
+  it("renders the stored @Display Name in text mode, for people to read", () => {
+    const doc = mentionDoc({
+      id: "5b10ac8d82e05b22cc7d4ef5",
+      text: "@Ada Lovelace",
+    })
+
+    expect(adfToMarkdown(doc, undefined, { mentions: "text" })).toBe(
+      "@Ada Lovelace",
+    )
+    expect(adfToMarkdown(doc, undefined, { mentions: "id" })).toBe(
+      "@[5b10ac8d82e05b22cc7d4ef5]",
+    )
+  })
+
+  it("keeps @[accountId] in text mode when Jira stored no text", () => {
+    expect(
+      adfToMarkdown(mentionDoc({ id: "5b10ac8d82e05b22cc7d4ef5" }), undefined, {
+        mentions: "text",
+      }),
+    ).toBe("@[5b10ac8d82e05b22cc7d4ef5]")
+  })
+
+  it("does not leak text mode into the next call", () => {
+    const doc = mentionDoc({ id: "5b10ac8d82e05b22cc7d4ef5", text: "@Ada" })
+    adfToMarkdown(doc, undefined, { mentions: "text" })
+
+    expect(adfToMarkdown(doc)).toBe("@[5b10ac8d82e05b22cc7d4ef5]")
+  })
+
   it("falls back to the display text without an id, not doubling the @", () => {
     expect(adfToMarkdown(mentionDoc({ text: "@Ada" }))).toBe("@Ada")
     expect(adfToMarkdown(mentionDoc({ text: "Ada" }))).toBe("@Ada")

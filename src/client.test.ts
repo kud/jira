@@ -2,7 +2,12 @@ import { describe, expect, it } from "vitest"
 import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { createJiraClient, isJiraApiError, normalizeBaseUrl, flattenIssueLinks } from "./client.js"
+import {
+  createJiraClient,
+  isJiraApiError,
+  normalizeBaseUrl,
+  flattenIssueLinks,
+} from "./client.js"
 import type { JiraSearchPage } from "./types.js"
 
 const credentials = {
@@ -413,6 +418,34 @@ describe("issue writes", () => {
     expect(fake.request().headers.get("content-type")).toBe("application/json")
   })
 
+  it("addComment sends only the body without a parent", async () => {
+    const fake = fakeCall({ id: "10001" })
+    const client = createJiraClient({ ...credentials, fetch: fake.fetch })
+
+    const created = await client.addComment("ACME-123", { type: "doc" })
+
+    expect(JSON.parse(String(fake.request().body))).toEqual({
+      body: { type: "doc" },
+    })
+    expect(created).toEqual({ id: "10001" })
+  })
+
+  it("addComment sends parentId as a number for a threaded reply", async () => {
+    const fake = fakeCall({ id: "10002" })
+    const client = createJiraClient({ ...credentials, fetch: fake.fetch })
+
+    await client.addComment("ACME-123", { type: "doc" }, { parentId: 3117635 })
+
+    expect(fake.request().method).toBe("POST")
+    expect(fake.request().url).toBe(
+      "https://example.atlassian.net/rest/api/3/issue/ACME-123/comment",
+    )
+    expect(JSON.parse(String(fake.request().body))).toEqual({
+      body: { type: "doc" },
+      parentId: 3117635,
+    })
+  })
+
   it("getRemoteLinks GETs the issue's remotelink list", async () => {
     const fake = fakeCall([{ id: 10023 }])
     const client = createJiraClient({ ...credentials, fetch: fake.fetch })
@@ -539,9 +572,9 @@ describe("empty body handling", () => {
       })) as unknown as typeof globalThis.fetch
     const client = createJiraClient({ ...credentials, fetch })
 
-    const result = await client.request<{ entries: Array<{ issueKey: string; status: number }> }>(
-      "/rest/agile/1.0/issue/rank",
-    )
+    const result = await client.request<{
+      entries: Array<{ issueKey: string; status: number }>
+    }>("/rest/agile/1.0/issue/rank")
     expect(result).toBeUndefined()
   })
 
@@ -555,9 +588,9 @@ describe("empty body handling", () => {
       )) as unknown as typeof globalThis.fetch
     const client = createJiraClient({ ...credentials, fetch })
 
-    const result = await client.request<{ entries: Array<{ issueKey: string; status: number }> }>(
-      "/rest/agile/1.0/issue/rank",
-    )
+    const result = await client.request<{
+      entries: Array<{ issueKey: string; status: number }>
+    }>("/rest/agile/1.0/issue/rank")
     expect(result).toEqual({ entries: [{ issueKey: "ABC-1", status: 200 }] })
   })
 })
@@ -629,10 +662,18 @@ describe("flattenIssueLinks", () => {
         issuelinks: [
           {
             id: "10000",
-            type: { id: "1", name: "Blocks", inward: "is blocked by", outward: "blocks" },
+            type: {
+              id: "1",
+              name: "Blocks",
+              inward: "is blocked by",
+              outward: "blocks",
+            },
             inwardIssue: {
               key: "ABC-2",
-              fields: { summary: "Blocked issue", status: { name: "In Progress" } },
+              fields: {
+                summary: "Blocked issue",
+                status: { name: "In Progress" },
+              },
             },
           },
         ],
@@ -662,7 +703,12 @@ describe("flattenIssueLinks", () => {
         issuelinks: [
           {
             id: "10001",
-            type: { id: "1", name: "Blocks", inward: "is blocked by", outward: "blocks" },
+            type: {
+              id: "1",
+              name: "Blocks",
+              inward: "is blocked by",
+              outward: "blocks",
+            },
             outwardIssue: {
               key: "ABC-3",
               fields: { summary: "Blocking issue", status: { name: "To Do" } },
@@ -695,15 +741,28 @@ describe("flattenIssueLinks", () => {
         issuelinks: [
           {
             id: "10000",
-            type: { id: "1", name: "Blocks", inward: "is blocked by", outward: "blocks" },
+            type: {
+              id: "1",
+              name: "Blocks",
+              inward: "is blocked by",
+              outward: "blocks",
+            },
             inwardIssue: {
               key: "ABC-2",
-              fields: { summary: "Blocked issue", status: { name: "In Progress" } },
+              fields: {
+                summary: "Blocked issue",
+                status: { name: "In Progress" },
+              },
             },
           },
           {
             id: "10001",
-            type: { id: "2", name: "Relates", inward: "relates to", outward: "relates to" },
+            type: {
+              id: "2",
+              name: "Relates",
+              inward: "relates to",
+              outward: "relates to",
+            },
             outwardIssue: {
               key: "ABC-3",
               fields: { summary: "Related issue", status: { name: "To Do" } },
@@ -743,7 +802,12 @@ describe("flattenIssueLinks", () => {
         issuelinks: [
           {
             id: "10000",
-            type: { id: "1", name: "Blocks", inward: "is blocked by", outward: "blocks" },
+            type: {
+              id: "1",
+              name: "Blocks",
+              inward: "is blocked by",
+              outward: "blocks",
+            },
             inwardIssue: {
               key: "ABC-2",
               fields: { summary: "Blocked issue" }, // no status

@@ -75,6 +75,11 @@ export type JiraComment = {
   author?: JiraUser
   created?: string
   body?: unknown
+  /**
+   * The comment this one replies to, when Jira returns it. Undocumented: the
+   * v3 `Comment` schema has no such field, so it may be absent even on a reply.
+   */
+  parentId?: number | string
 }
 
 export type JiraTransition = {
