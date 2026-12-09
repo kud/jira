@@ -271,7 +271,7 @@ export const createJiraClient = (options: JiraClientOptions) => {
       key: string,
       body: unknown,
       options: { parentId?: number } = {},
-    ): Promise<JiraComment> =>
+    ): Promise<void> =>
       request(`/rest/api/3/issue/${encodeURIComponent(key)}/comment`, {
         method: "POST",
         body: JSON.stringify({
