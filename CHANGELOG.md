@@ -16,6 +16,21 @@ All notable changes to this project are documented here.
 
 ---
 
+## 0.7.1 — 2026-11-30
+
+### Highlights
+
+- `markdownToAdf` keeps line structure: a single newline inside a paragraph becomes a hard break, bold spanning a line still closes, and a heading followed by text becomes a heading plus a paragraph. ([b8fb233](https://github.com/kud/jira/commit/b8fb233cc9db73067ca77412465c6255f6a59bff))
+
+<details>
+<summary>Internal (2 commits)</summary>
+
+- Weekly grouped Dependabot updates with auto-merge for green minor and patch bumps, and a `@types/node` dev-dependency bump. ([3be90db](https://github.com/kud/jira/commit/3be90db6319beeafd610ffc8f11a6a02edb26abd), [dfaf928](https://github.com/kud/jira/commit/dfaf928586a7b8269b5d17e1747a0f436621548c))
+
+</details>
+
+---
+
 ## 0.7.0 — 2026-11-23
 
 ### Highlights
