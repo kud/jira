@@ -41,7 +41,7 @@ const listItems = (node: AdfNode, bullet: (i: number) => string): string =>
 
 /** A table row rendered as a pipe row; the header separator is added by the caller. */
 const row = (node: AdfNode): string =>
-  `| ${(node.content ?? []).map((cell) => children(cell, " ").trim().replace(/\n+/g, " ")).join(" | ")} |`
+  `| ${(node.content ?? []).map((cell) => children(cell, " ").trim().replace(/\n+/g, " ").replace(/\|/g, "\\|")).join(" | ")} |`
 
 const renderTable = (node: AdfNode): string => {
   const rows = node.content ?? []
@@ -353,7 +353,96 @@ const orderedList = (lines: string[]): unknown => ({
   })),
 })
 
-type LineKind = "heading" | "bullet" | "ordered" | "text"
+/**
+ * A GFM table row split into its cells. An escaped `\|` is a literal pipe, and
+ * so is a pipe inside a code span: GitHub would split there, but a pipe in
+ * code is almost always meant as code. One leading and one trailing pipe are
+ * optional edges, not empty cells.
+ */
+const cellsOf = (line: string): string[] => {
+  const cells: string[] = []
+  let cell = ""
+  let ticks = 0
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i]
+    if (ch === "\\" && line[i + 1] === "|") {
+      cell += "|"
+      i++
+    } else if (ch === "`") {
+      let run = 0
+      while (line[i + run] === "`") run++
+      if (ticks === 0) ticks = run
+      else if (run === ticks) ticks = 0
+      cell += "`".repeat(run)
+      i += run - 1
+    } else if (ch === "|" && ticks === 0) {
+      cells.push(cell)
+      cell = ""
+    } else cell += ch
+  }
+  cells.push(cell)
+  const trimmed = line.trim()
+  if (cells.length > 1 && !cells[0]?.trim() && trimmed.startsWith("|"))
+    cells.shift()
+  if (cells.length > 1 && !cells.at(-1)?.trim() && trimmed.endsWith("|"))
+    cells.pop()
+  return cells.map((c) => c.trim())
+}
+
+/** Whether a line holds a pipe that is neither escaped nor inside a code span. */
+const hasPipe = (line: string): boolean => cellsOf(`x${line}x`).length > 1
+
+/** `|---|:--:|` and friends; the colons set alignment, which Jira cannot store per column. */
+const DELIMITER = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/
+
+/**
+ * A table starts where a row with a pipe sits right above a delimiter row
+ * with the same number of columns, as GFM requires; any other line with a
+ * pipe in it stays prose.
+ */
+const tableAt = (lines: string[], i: number): boolean => {
+  const header = lines[i] ?? ""
+  const delimiter = lines[i + 1] ?? ""
+  return (
+    hasPipe(header) &&
+    delimiter.includes("|") &&
+    DELIMITER.test(delimiter) &&
+    cellsOf(header).length === cellsOf(delimiter).length
+  )
+}
+
+type CellType = "tableHeader" | "tableCell"
+
+const tableCell = (type: CellType, text: string): unknown => ({
+  type,
+  attrs: {},
+  // A cell must hold at least one block; an empty paragraph is a valid one.
+  content: [{ type: "paragraph", content: inline(text) }],
+})
+
+/**
+ * The header row becomes `tableHeader` cells, every later row `tableCell`s.
+ * Body rows are padded or cut to the header's width, as GFM renders them.
+ */
+const table = (lines: string[]): unknown => {
+  const [header = "", , ...body] = lines
+  const columns = cellsOf(header).length
+  const tableRow = (line: string, type: CellType): unknown => {
+    const cells = cellsOf(line).slice(0, columns)
+    while (cells.length < columns) cells.push("")
+    return { type: "tableRow", content: cells.map((c) => tableCell(type, c)) }
+  }
+  return {
+    type: "table",
+    attrs: { isNumberColumnEnabled: false, layout: "center" },
+    content: [
+      tableRow(header, "tableHeader"),
+      ...body.map((line) => tableRow(line, "tableCell")),
+    ],
+  }
+}
+
+type LineKind = "heading" | "bullet" | "ordered" | "table" | "text"
 
 const kindOf = (line: string): LineKind =>
   HEADING.test(line)
@@ -372,10 +461,22 @@ const kindOf = (line: string): LineKind =>
  */
 const blockToAdf = (block: string): unknown[] => {
   const runs: { kind: LineKind; lines: string[] }[] = []
-  for (const line of block.split("\n")) {
+  const lines = block.split("\n")
+  for (let i = 0; i < lines.length; i++) {
+    if (tableAt(lines, i)) {
+      const rows = lines.slice(i, i + 2)
+      i += 2
+      while (i < lines.length && hasPipe(lines[i] ?? ""))
+        rows.push(lines[i++] ?? "")
+      i--
+      runs.push({ kind: "table", lines: rows })
+      continue
+    }
+    const line = lines[i] ?? ""
     const kind = kindOf(line)
     const last = runs.at(-1)
-    if (last && last.kind === kind && kind !== "heading") last.lines.push(line)
+    if (last && last.kind === kind && kind !== "heading" && kind !== "table")
+      last.lines.push(line)
     else runs.push({ kind, lines: [line] })
   }
 
@@ -392,6 +493,7 @@ const blockToAdf = (block: string): unknown[] => {
     }
     if (run.kind === "bullet") return bulletRuns(run.lines)
     if (run.kind === "ordered") return [orderedList(run.lines)]
+    if (run.kind === "table") return [table(run.lines)]
     return [paragraph(run.lines)]
   })
 }
@@ -441,10 +543,10 @@ const blocks = (text: string): unknown[] => {
 
 /**
  * Markdown to ADF, covering what someone actually types into a comment from a
- * terminal: paragraphs, fenced code, headings, lists and task lists, bold,
- * code spans, links, bare URLs, `owner/repo#N` refs and, given the site, bare
- * issue keys. Deliberately partial — anything richer is better authored in
- * Jira, and a half-supported table would corrupt more often than it would help.
+ * terminal: paragraphs, fenced code, headings, lists and task lists, GFM
+ * tables, bold, code spans, links, bare URLs, `owner/repo#N` refs and, given
+ * the site, bare issue keys. Deliberately partial — anything richer is better
+ * authored in Jira.
  */
 export const markdownToAdf = (
   text: string,
