@@ -496,3 +496,172 @@ describe("markdownToAdf line structure", () => {
     })
   })
 })
+
+describe("markdownToAdf tables", () => {
+  type Node = {
+    type: string
+    attrs?: Record<string, unknown>
+    content?: Node[]
+    text?: string
+    marks?: { type: string; attrs?: Record<string, unknown> }[]
+  }
+  const content = (md: string) =>
+    markdownToAdf(md, { baseUrl: "https://acme.example" }).content as Node[]
+  /** Each row as its cells' plain text, for shape assertions. */
+  const grid = (table: Node | undefined) =>
+    (table?.content ?? []).map((row) =>
+      (row.content ?? []).map((cell) =>
+        (cell.content?.[0]?.content ?? []).map((t) => t.text).join(""),
+      ),
+    )
+
+  const status = [
+    "| Ticket | Owner | State |",
+    "|---|:---:|--:|",
+    "| ACME-123 | **Ada** | `done` |",
+    "| ACME-124 | [Grace](https://acme.example/grace) | open |",
+    "| ACME-125 | Linus | blocked |",
+  ].join("\n")
+
+  it("turns a GFM table into table, tableRow, tableHeader and tableCell", () => {
+    const [table] = content(status)
+
+    expect(table?.type).toBe("table")
+    expect(table?.content).toHaveLength(4)
+    expect(table?.content?.every((r) => r.type === "tableRow")).toBe(true)
+    expect(table?.content?.[0]?.content?.map((c) => c.type)).toEqual([
+      "tableHeader",
+      "tableHeader",
+      "tableHeader",
+    ])
+    expect(
+      table?.content?.slice(1).flatMap((r) => r.content?.map((c) => c.type)),
+    ).toEqual(Array(9).fill("tableCell"))
+    expect(
+      table?.content?.every((r) =>
+        r.content?.every((c) => c.content?.[0]?.type === "paragraph"),
+      ),
+    ).toBe(true)
+    expect(grid(table)).toEqual([
+      ["Ticket", "Owner", "State"],
+      ["ACME-123", "Ada", "done"],
+      ["ACME-124", "Grace", "open"],
+      ["ACME-125", "Linus", "blocked"],
+    ])
+  })
+
+  it("keeps bold, code, links and issue keys inside cells", () => {
+    const [table] = content(status)
+    const cell = (r: number, c: number) =>
+      table?.content?.[r]?.content?.[c]?.content?.[0]?.content?.[0]
+
+    expect(cell(1, 0)).toEqual({
+      type: "text",
+      text: "ACME-123",
+      marks: [
+        {
+          type: "link",
+          attrs: { href: "https://acme.example/browse/ACME-123" },
+        },
+      ],
+    })
+    expect(cell(1, 1)).toEqual({
+      type: "text",
+      text: "Ada",
+      marks: [{ type: "strong" }],
+    })
+    expect(cell(1, 2)).toEqual({
+      type: "text",
+      text: "done",
+      marks: [{ type: "code" }],
+    })
+    expect(cell(2, 1)).toEqual({
+      type: "text",
+      text: "Grace",
+      marks: [{ type: "link", attrs: { href: "https://acme.example/grace" } }],
+    })
+  })
+
+  it("ignores alignment colons and leaves no pipe as text", () => {
+    const json = JSON.stringify(content(status))
+
+    expect(json).not.toContain("|")
+    expect(json).not.toContain(":--")
+  })
+
+  it("keeps the paragraphs around a table, with or without blank lines", () => {
+    const spaced = content(`Status for **ACME**:\n\n${status}\n\nThat is all.`)
+    const tight = content(`Status for **ACME**:\n${status}\nThat is all.`)
+
+    for (const nodes of [spaced, tight]) {
+      expect(nodes.map((n) => n.type)).toEqual([
+        "paragraph",
+        "table",
+        "paragraph",
+      ])
+      expect(grid(nodes[1])).toHaveLength(4)
+    }
+  })
+
+  it("reads an escaped pipe or a pipe in a code span as text, not a column", () => {
+    const [table] = content(
+      [
+        "| Command | Meaning |",
+        "| --- | --- |",
+        "| `a || b` | either |",
+        "| a \\| b | literal |",
+      ].join("\n"),
+    )
+
+    expect(grid(table)).toEqual([
+      ["Command", "Meaning"],
+      ["a || b", "either"],
+      ["a | b", "literal"],
+    ])
+    expect(
+      table?.content?.[1]?.content?.[0]?.content?.[0]?.content?.[0],
+    ).toEqual({ type: "text", text: "a || b", marks: [{ type: "code" }] })
+  })
+
+  it("leaves a line with pipes but no delimiter row as a paragraph", () => {
+    expect(content("run `ls | wc -l` or pick a | b | c\nnext line")).toEqual([
+      {
+        type: "paragraph",
+        content: [
+          { type: "text", text: "run " },
+          { type: "text", text: "ls | wc -l", marks: [{ type: "code" }] },
+          { type: "text", text: " or pick a | b | c" },
+          { type: "hardBreak" },
+          { type: "text", text: "next line" },
+        ],
+      },
+    ])
+  })
+
+  it("is not a table when the delimiter row has a different width", () => {
+    expect(content("| a | b |\n| --- |").map((n) => n.type)).toEqual([
+      "paragraph",
+    ])
+  })
+
+  it("pads short rows and cuts long ones to the header's width", () => {
+    const [table] = content("| a | b |\n|---|---|\n| 1 |\n| 1 | 2 | 3 |")
+
+    expect(grid(table)).toEqual([
+      ["a", "b"],
+      ["1", ""],
+      ["1", "2"],
+    ])
+    expect(table?.content?.[1]?.content?.[1]).toEqual({
+      type: "tableCell",
+      attrs: {},
+      content: [{ type: "paragraph", content: [] }],
+    })
+  })
+
+  it("reads back through adfToMarkdown as the same table", () => {
+    const md = "| a | b |\n| --- | --- |\n| x \\| y | **z** |"
+
+    expect(adfToMarkdown(markdownToAdf(md))).toBe(md)
+  })
+})
