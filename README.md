@@ -91,7 +91,13 @@ for (const name of mentionNames(body)) {
 const doc = markdownToAdf(body, { mention: (name) => people.get(name) })
 ```
 
-A name the lookup does not return stays text. `adfToMarkdown` writes a mention back as `@[accountId]`, so a converted text reads back as the same person.
+A name the lookup does not return stays text. `adfToMarkdown` writes a mention back as `@[accountId]`, so a converted text reads back as the same person; pass `{ mentions: "text" }` as its third argument for output a person reads, which prints the `@Display Name` Jira stored instead.
+
+### Threaded replies
+
+`addComment(key, body, { parentId: 3117635 })` posts the comment as a reply to comment `3117635`, and resolves to the created comment. `getComments` exposes a returned `parentId` on each comment.
+
+> Atlassian does not document `parentId`: the Jira Cloud REST v3 `Comment` schema, used both for the add request and for the comments it returns, has no such field. Posting with it was checked against a live Jira Cloud site, where the comment nested under its parent. Treat it as observed behaviour, not a stable contract, and expect `parentId` to be missing from comments Jira returns.
 
 ## Development
 

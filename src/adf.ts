@@ -22,6 +22,17 @@ export type MediaResolver = (id: string) => string | undefined
 
 let resolveMedia: MediaResolver = () => undefined
 
+export type AdfToMarkdownOptions = {
+  /**
+   * How a mention is written. `id` (the default) gives `@[accountId]`, which
+   * `markdownToAdf` reads back as the same person; `text` gives the
+   * `@Display Name` Jira stored, for output a person reads.
+   */
+  mentions?: "id" | "text"
+}
+
+let mentionStyle: NonNullable<AdfToMarkdownOptions["mentions"]> = "id"
+
 const children = (node: AdfNode, sep = ""): string =>
   (node.content ?? []).map(render).join(sep)
 
@@ -122,7 +133,10 @@ const render = (node: AdfNode): string => {
       // The account id is what `markdownToAdf` reads back as the same person,
       // so it wins over the display text: a name can be ambiguous, an id not.
       const id = node.attrs?.["id"]
-      if (typeof id === "string" && id) return `@[${id}]`
+      const hasText =
+        typeof node.attrs?.["text"] === "string" && node.attrs["text"]
+      if (typeof id === "string" && id && !(mentionStyle === "text" && hasText))
+        return `@[${id}]`
       // Jira stores the display text with its own leading @ most of the time,
       // but not always, so normalise rather than assume either way.
       const label = String(node.attrs?.["text"] ?? "")
@@ -146,17 +160,23 @@ const render = (node: AdfNode): string => {
  * than emitting ANSI: rendering is the surface's job, so a TUI, a pager and a
  * `--json` consumer all get the same text and only one of them styles it.
  */
-export const adfToMarkdown = (doc: unknown, media?: MediaResolver): string => {
+export const adfToMarkdown = (
+  doc: unknown,
+  media?: MediaResolver,
+  options: AdfToMarkdownOptions = {},
+): string => {
   if (typeof doc === "string") return doc
   if (!doc || typeof doc !== "object") return ""
-  const previous = resolveMedia
+  const previous = { resolveMedia, mentionStyle }
   resolveMedia = media ?? (() => undefined)
+  mentionStyle = options.mentions ?? "id"
   try {
     return render(doc as AdfNode)
       .replace(/\n{3,}/g, "\n\n")
       .trim()
   } finally {
-    resolveMedia = previous
+    resolveMedia = previous.resolveMedia
+    mentionStyle = previous.mentionStyle
   }
 }
 
