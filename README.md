@@ -69,6 +69,30 @@ await jira.transitionIssue("ACME-1234", transitions[0].id, {
 | Agile               | boards, board configuration, sprints, epics, backlog, `moveIssuesToSprint`, `moveIssuesToBacklog`, `rankIssues` |
 | People and metadata | user search, fields, issue types, priorities, resolutions, statuses, labels, filters, dashboards, permissions   |
 
+### Mentions
+
+`markdownToAdf` turns a mention written in brackets into a Jira `mention` node, which notifies the person:
+
+- `@[5b10ac8d82e05b22cc7d4ef5]` or `@[557058:f58131cb-…]`: an account id, taken as is.
+- `@[Ada Lovelace]`: a display name, resolved through the `mention` option.
+
+Only the bracketed form counts. A bare `@word` stays text, so emails (`ada@acme.example`), scoped packages (`@kud/jira`) and handles never turn into mentions by accident, and a name with spaces needs no quoting. A mention inside a code span, a fence or a link label also stays text.
+
+The converter is synchronous and makes no requests, so resolving names is the caller's job. `mentionNames` lists the display names a text mentions, parsed exactly as the converter parses them; look each one up, then convert:
+
+```ts
+import { markdownToAdf, mentionNames } from "@kud/jira"
+
+const people = new Map()
+for (const name of mentionNames(body)) {
+  const [user] = await jira.searchUsers(name) // pick exactly one match yourself
+  people.set(name, { id: user.accountId, text: `@${user.displayName}` })
+}
+const doc = markdownToAdf(body, { mention: (name) => people.get(name) })
+```
+
+A name the lookup does not return stays text. `adfToMarkdown` writes a mention back as `@[accountId]`, so a converted text reads back as the same person.
+
 ## Development
 
 ```

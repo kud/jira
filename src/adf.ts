@@ -119,9 +119,13 @@ const render = (node: AdfNode): string => {
       return name ? `[attachment: ${name}]` : `[attachment: ${id || "unknown"}]`
     }
     case "mention": {
+      // The account id is what `markdownToAdf` reads back as the same person,
+      // so it wins over the display text: a name can be ambiguous, an id not.
+      const id = node.attrs?.["id"]
+      if (typeof id === "string" && id) return `@[${id}]`
       // Jira stores the display text with its own leading @ most of the time,
       // but not always, so normalise rather than assume either way.
-      const label = String(node.attrs?.["text"] ?? node.attrs?.["id"] ?? "")
+      const label = String(node.attrs?.["text"] ?? "")
       return label.startsWith("@") ? label : `@${label}`
     }
     case "emoji":
@@ -160,13 +164,37 @@ type AdfDoc = { type: "doc"; version: 1; content: unknown[] }
 
 type Mark = { type: string; attrs?: Record<string, unknown> }
 type TextNode = { type: "text"; text: string; marks?: Mark[] }
+type MentionNode = { type: "mention"; attrs: { id: string; text?: string } }
+type InlineNode = TextNode | MentionNode
+
+/** Who a `@[Display Name]` mention points at; `text` is shown in Jira and carries its leading `@`. */
+export type MentionTarget = { id: string; text?: string }
+
+/**
+ * Looks up the person behind a `@[Display Name]`. Synchronous on purpose: the
+ * converter stays pure, so a caller that needs the network resolves every
+ * name first (see `mentionNames`) and hands over a lookup into its results.
+ */
+export type MentionResolver = (name: string) => MentionTarget | undefined
 
 export type MarkdownToAdfOptions = {
   /** The Jira site, e.g. `https://acme.atlassian.net`; bare issue keys link to it. Without it they stay text. */
   baseUrl?: string
+  /** Resolves `@[Display Name]`. Without it, or when it returns nothing, the mention stays text. `@[accountId]` never needs it. */
+  mention?: MentionResolver
 }
 
 let site: string | undefined
+let resolveMention: MentionResolver | undefined
+
+/**
+ * Atlassian account ids: the 24-hex legacy form, or `<prefix>:<uuid>` as in
+ * `557058:f58131cb-…`. Anything else inside `@[…]` is a display name.
+ */
+const ACCOUNT_ID =
+  /^(?:[0-9a-f]{24}|[\w-]+:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i
+
+export const isAccountId = (value: string): boolean => ACCOUNT_ID.test(value)
 
 /**
  * Prefixes that read like issue keys but are standards and versions. A real
@@ -212,11 +240,16 @@ const NOT_ISSUE_KEYS = new Set([
 const INLINE = new RegExp(
   [
     /`([^`]+)`/.source,
-    /\[([^\]]+)\]\(([^)\s]+)\)/.source,
+    // A label may hold one level of brackets, so `[@[Ada]](url)` stays a link.
+    /\[((?:[^[\]]|\[[^[\]]*\])+)\]\(([^)\s]+)\)/.source,
     /\*\*(?=\S)([\s\S]+?)\*\*/.source,
     /(https?:\/\/[^\s<>()[\]`]+)/.source,
     /(?<![\w/.#-])([A-Za-z0-9][\w.-]*\/[\w.-]+#\d+)(?!\w)/.source,
     /(?<![\w/.#-])([A-Z][A-Z0-9]+)-(\d+)(?![\w-])/.source,
+    // `@[…]` only, never a bare `@word`: emails, `@scope/package` names and
+    // handles stay text. Not after a word character or another `@`, and not
+    // followed by `(`, which would make it a link label.
+    /(?<![\w@])@\[([^\]\n]+)\](?!\()/.source,
   ].join("|"),
   "g",
 )
@@ -232,12 +265,12 @@ const link = (text: string, href: string): TextNode => ({
  * further, and a URL or a `[label](href)` swallows any key or ref in it, so
  * neither is linked twice.
  */
-const inline = (text: string): TextNode[] => {
-  const nodes: TextNode[] = []
+const inline = (text: string): InlineNode[] => {
+  const nodes: InlineNode[] = []
   const plain = (s: string): void => {
     if (!s) return
     const last = nodes.at(-1)
-    if (last && !last.marks) last.text += s
+    if (last?.type === "text" && !last.marks) last.text += s
     else nodes.push({ type: "text", text: s })
   }
   let cursor = 0
@@ -245,7 +278,7 @@ const inline = (text: string): TextNode[] => {
   for (const m of text.matchAll(INLINE)) {
     const at = m.index
     let end = at + m[0].length
-    const [, code, label, href, strong, url, ref, project, number] = m
+    const [, code, label, href, strong, url, ref, project, number, mention] = m
 
     if (at < cursor) continue
     plain(text.slice(cursor, at))
@@ -257,13 +290,18 @@ const inline = (text: string): TextNode[] => {
     } else if (strong !== undefined) {
       // ADF lets `code` share a node with `link` only, so a code span inside
       // bold stays code rather than gaining a mark Jira would reject.
+      // A mention takes no marks, so it passes through bold untouched.
       for (const node of inline(strong)) {
-        const isCode = node.marks?.some((mk) => mk.type === "code")
-        nodes.push(
-          isCode
-            ? node
-            : { ...node, marks: [...(node.marks ?? []), { type: "strong" }] },
+        if (
+          node.type === "mention" ||
+          node.marks?.some((mk) => mk.type === "code")
         )
+          nodes.push(node)
+        else
+          nodes.push({
+            ...node,
+            marks: [...(node.marks ?? []), { type: "strong" }],
+          })
       }
     } else if (url !== undefined) {
       const trimmed = url.replace(/[.,;:!?'"]+$/, "")
@@ -277,6 +315,21 @@ const inline = (text: string): TextNode[] => {
       if (site && !NOT_ISSUE_KEYS.has(project))
         nodes.push(link(key, `${site}/browse/${key}`))
       else plain(key)
+    } else if (mention !== undefined) {
+      const who = mention.trim()
+      const target = isAccountId(who)
+        ? { id: who }
+        : who
+          ? resolveMention?.(who)
+          : undefined
+      if (target)
+        nodes.push({
+          type: "mention",
+          attrs: target.text
+            ? { id: target.id, text: target.text }
+            : { id: target.id },
+        })
+      else plain(m[0])
     }
     cursor = end
   }
@@ -335,13 +388,15 @@ const HEADING = /^(#{1,6})\s+(.*)$/
  */
 const paragraph = (lines: string[]): unknown => ({
   type: "paragraph",
-  content: inline(lines.join("\n")).flatMap((node) =>
-    node.text
-      .split("\n")
-      .flatMap((part, i): unknown[] => [
-        ...(i > 0 ? [{ type: "hardBreak" }] : []),
-        ...(part ? [{ ...node, text: part }] : []),
-      ]),
+  content: inline(lines.join("\n")).flatMap((node): unknown[] =>
+    node.type === "mention"
+      ? [node]
+      : node.text
+          .split("\n")
+          .flatMap((part, i): unknown[] => [
+            ...(i > 0 ? [{ type: "hardBreak" }] : []),
+            ...(part ? [{ ...node, text: part }] : []),
+          ]),
   ),
 })
 
@@ -544,16 +599,20 @@ const blocks = (text: string): unknown[] => {
 /**
  * Markdown to ADF, covering what someone actually types into a comment from a
  * terminal: paragraphs, fenced code, headings, lists and task lists, GFM
- * tables, bold, code spans, links, bare URLs, `owner/repo#N` refs and, given
- * the site, bare issue keys. Deliberately partial — anything richer is better
- * authored in Jira.
+ * tables, bold, code spans, links, bare URLs, `owner/repo#N` refs, mentions
+ * and, given the site, bare issue keys. Deliberately partial — anything richer
+ * is better authored in Jira.
+ *
+ * Mentions are written `@[accountId]` or `@[Display Name]`; the first is taken
+ * literally, the second needs `options.mention`.
  */
 export const markdownToAdf = (
   text: string,
   options: MarkdownToAdfOptions = {},
 ): AdfDoc => {
-  const previous = site
+  const previous = { site, resolveMention }
   site = options.baseUrl?.replace(/\/+$/, "")
+  resolveMention = options.mention
   try {
     return {
       type: "doc",
@@ -561,6 +620,25 @@ export const markdownToAdf = (
       content: blocks(text.replace(/\r\n/g, "\n")),
     }
   } finally {
-    site = previous
+    site = previous.site
+    resolveMention = previous.resolveMention
   }
+}
+
+/**
+ * The display names a Markdown text mentions as `@[Display Name]`, each once,
+ * in order of appearance; `@[accountId]` is left out, as it needs no lookup.
+ * Parsed exactly as `markdownToAdf` parses, so a name inside a code span or a
+ * fence is never reported. A caller resolves these, then converts with a
+ * `mention` lookup into the results.
+ */
+export const mentionNames = (text: string): string[] => {
+  const names = new Set<string>()
+  markdownToAdf(text, {
+    mention: (name) => {
+      names.add(name)
+      return undefined
+    },
+  })
+  return [...names]
 }
